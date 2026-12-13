@@ -58,7 +58,7 @@ function form(){
  <label>Health facility<select id="f" required onchange="pick(picked())"><option value="">Choose</option>${FAC.map(x=>`<option ${x==r.f?'selected':''}>${x}</option>`).join("")}</select></label>
  <label>Location<input id="l" required value="${esc(r.l)}"></label></div>
  <div class="box"><h2>Beneficiaries by age and gender</h2><div class="g">${F.map((n,i)=>`<label>${n}${num("c"+i,r.c[i])}</label>`).join("")}<label>PWDs (count each person once)${num("p",r.p)}</label></div><p>Total beneficiaries: <span class="n" id="tot">${total(r)}</span></p></div>
- <div class="box"><h2>Disease / ailment trends (medical professionals)</h2><p>Tick every condition seen this month and enter the number of cases. The list changes with the facility.</p><div id="dis" class="g"></div><label>Comments<textarea id="t" rows="3">${esc(r.t)}</textarea></label></div>
+ <div class="box"><h2>Disease / ailment trends (medical professionals)</h2><p>Tick every condition seen this month. <b>Number of cases (to be filled by a medical professional)</b> is optional. The list changes with the facility.</p><div id="dis" class="g"></div><label>Comments<textarea id="t" rows="3">${esc(r.t)}</textarea></label></div>
  <div class="box"><label>Way forward / learnings<textarea id="w" rows="3">${esc(r.w)}</textarea></label></div>
  <button class="go">Save report</button> <button type="button" onclick="edit=draft=null;note='';draw()">Clear form</button></form>`;
  pick(r.d);
@@ -67,7 +67,7 @@ function form(){
 function pick(d){
  const f=$("f").value,old=new Map(d),list=f?conds(f):[];
  const extra=d.filter(x=>!list.includes(x[0]));
- const item=(n,i)=>`<div class="chk"><label><input type="checkbox" ${old.has(n)?'checked':''} onchange="const q=this.closest('.chk').querySelector('[type=number]');q.disabled=!this.checked;q.required=this.checked">${esc(n)}</label><input type="number" min="1" aria-label="Cases of ${esc(n)}" data-n="${esc(n)}" value="${esc(old.get(n))}" placeholder="Cases" ${old.has(n)?'required':'disabled'}></div>`;
+ const item=(n,i)=>`<div class="chk"><label><input type="checkbox" ${old.has(n)?'checked':''} onchange="const q=this.closest('.chk').querySelector('[type=number]');q.disabled=!this.checked;">${esc(n)}</label><input type="number" min="1" aria-label="Cases of ${esc(n)}" data-n="${esc(n)}" value="${esc(old.get(n)||'')}" placeholder="Cases" ${old.has(n)?'':'disabled'}></div>`;
  $("dis").innerHTML=f?list.map(item).join("")+extra.map(item).join("")+[0,1].map(i=>`<div class="chk"><input class="on1" placeholder="Other condition"><input type="number" min="1" class="ov" placeholder="Cases"></div>`).join(""):"Choose a health facility first.";
 }
 function picked(){
@@ -132,7 +132,7 @@ async function readScan(){
   readFree(c);
  }catch(e){say("Could not read the PDF: "+e.message)}
 }
-const row=r=>[r.m,r.f,r.l,...r.c,r.p,total(r),r.d.map(x=>x.join(": ")).join("; "),r.t,r.w];
+const row=r=>[r.m,r.f,r.l,...r.c,r.p,total(r),r.d.map(x=>(x[1]?x.join(": "):x[0])).join("; "),r.t,r.w];
 async function sync(list,deleted){
  if(!SCRIPT_URL||!list.length)return false;
  try{await send({action:"save",head:["Month","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],rows:list.map(row),deleted:!!deleted});return true}
@@ -175,7 +175,7 @@ function del(i){if(confirm("Delete this report?")){const x=DB.splice(i,1);save()
 function down(name,text,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
 function backup(){down("mh-opd-backup.json",JSON.stringify(DB),"application/json")}
 function csv(){const q=v=>{v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
- down("mh-opd.csv","\ufeff"+[["Month","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],...DB.map(r=>[r.m,r.f,r.l,...r.c,r.p,total(r),r.d.map(x=>x.join(": ")).join("; "),r.t,r.w])].map(x=>x.map(q).join(",")).join("\r\n"),"text/csv")}
+ down("mh-opd.csv","\ufeff"+[["Month","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],...DB.map(r=>[r.m,r.f,r.l,...r.c,r.p,total(r),r.d.map(x=>(x[1]?x.join(": "):x[0])).join("; "),r.t,r.w])].map(x=>x.map(q).join(",")).join("\r\n"),"text/csv")}
 async function imp(el){try{const a=JSON.parse(await el.files[0].text());
  if(!Array.isArray(a)||!a.every(r=>/^\d{4}-\d\d$/.test(r.m)&&r.f&&Array.isArray(r.c)&&Array.isArray(r.d)))throw 0;
  const clash=a.filter(r=>DB.some(x=>x.m==r.m&&x.f==r.f)).length;
@@ -194,11 +194,13 @@ function board(){
  const tot=a=>sum(a.map(total)),male=a=>sum(a.map(r=>sum(r.c.filter((_,i)=>i%2==0))));
  const gender=a=>[["Male",male(a)],["Female",tot(a)-male(a)]];
  const ages=a=>AGE.map((n,i)=>[n,sum(a.map(r=>r.c[i*2]+r.c[i*2+1]))]);
- const top=a=>{const d=group(a,r=>r.d).sort((x,y)=>y[1]-x[1]);if(d.length>8)d.splice(7,d.length,["All others",sum(d.slice(7).map(x=>x[1]))]);return d};
+ const top=a=>{const d=group(a,r=>r.d).filter(x=>x[1]>0).sort((x,y)=>y[1]-x[1]);if(d.length>8)d.splice(7,d.length,["All others",sum(d.slice(7).map(x=>x[1]))]);return d};
+ const freq=a=>bars(group(a,r=>[...new Set(r.d.map(x=>x[0]))].map(n=>[n,1])).sort((x,y)=>y[1]-x[1]).slice(0,10));
+ const trend="Disease trends: number of monthly reports mentioning each condition";
  const box=(t,h)=>`<div class="box"><h2>${t}</h2>${h}</div>`,two=(a,b)=>`<div class="two">${a}${b}</div>`;
  const demog=a=>two(box("Gender (pie)",pie(gender(a))),box("Gender (bar)",bars(gender(a))))+two(box("Age groups (pie)",pie(ages(a))),box("Age groups (bar)",bars(ages(a))))+two(box("Age and gender (pie)",pie(F.map((n,i)=>[n,sum(a.map(r=>r.c[i]))]))),box("Age and gender (bar)",bars(F.map((n,i)=>[n,sum(a.map(r=>r.c[i]))]))));
  const section=k=>{const a=rows.filter(r=>kind(r.f)==k);if(!a.length)return"";
-  return`<h2 style="font-size:20px;margin-top:24px">${k}: ${tot(a).toLocaleString()} beneficiaries, ${sum(a.map(r=>r.p)).toLocaleString()} PWDs</h2>`+two(box("By facility",bars(group(a,r=>[[r.f,total(r)]]))),box(k=="RCPDs"?"Main conditions":k=="Eye Care"?"Eye care services":k=="Assistive Devices"?"Devices distributed":"Main diseases / ailments",bars(top(a))))+demog(a)};
+  return`<h2 style="font-size:20px;margin-top:24px">${k}: ${tot(a).toLocaleString()} beneficiaries, ${sum(a.map(r=>r.p)).toLocaleString()} PWDs</h2>`+two(box("By facility",bars(group(a,r=>[[r.f,total(r)]]))),box(k=="RCPDs"?"Main conditions":k=="Eye Care"?"Eye care services":k=="Assistive Devices"?"Devices distributed":"Main diseases / ailments",top(a).length?bars(top(a)):"No case numbers entered"))+box(trend,freq(a))+demog(a)};
  $("view").innerHTML=`${demo?'<div class="box" style="border-color:var(--o);font-weight:700">Example figures only. These are not real facility data.</div>':''}
  <div class="bar no"><select style="width:auto" onchange="fm=this.value;draw()"><option value="">All months</option>${months.map(m=>`<option value="${m}" ${m==fm?'selected':''}>${mon(m)}</option>`).join("")}</select>
  <select style="width:auto" onchange="ff=this.value;draw()"><option value="">All facilities and projects</option>${FAC.map(x=>`<option ${x==ff?'selected':''}>${esc(x)}</option>`).join("")}</select>
@@ -206,14 +208,14 @@ function board(){
  <h1>MH Healthcare Information Dashboard</h1><p>${fm?mon(fm):'All months'}, ${esc(ff||'all facilities and projects')}</p>
  <div class="card">Total OPD count<div class="n">${tot(opd).toLocaleString()}</div>BHUs, RCPDs and MHUs</div>
  <div class="g">${["BHUs","RCPDs","MHUs","Eye Care","Assistive Devices"].map(k=>`<div class="box">${k}<div class="n">${tot(rows.filter(r=>kind(r.f)==k)).toLocaleString()}</div></div>`).join("")}</div>
- ${opd.length?'<h2 style="font-size:20px">All OPD facilities combined</h2>'+demog(opd)+box("Monthly OPD trend",bars(group(all.filter(r=>!isSp(r.f)&&(!ff||r.f==ff)).sort((a,b)=>a.m.localeCompare(b.m)),r=>[[mon(r.m),total(r)]]))):''}
+ ${opd.length?'<h2 style="font-size:20px">All OPD facilities combined</h2>'+box(trend,freq(opd))+demog(opd)+box("Monthly OPD trend",bars(group(all.filter(r=>!isSp(r.f)&&(!ff||r.f==ff)).sort((a,b)=>a.m.localeCompare(b.m)),r=>[[mon(r.m),total(r)]]))):''}
  ${["BHUs","RCPDs","MHUs","Eye Care","Assistive Devices"].map(section).join("")||''}${sp.length||opd.length?'':box("No data","Enter a report or show the example.")}`;
 }
 function toggleDemo(){fm=ff="";demo=demo?null:["2026-09","2026-10","2026-11"].flatMap((m,k)=>FAC.map((f,j)=>({m,f,c:F.map((_,i)=>10+(i*13+j*17+k*9)%50),p:3+j,d:conds(f).slice(0,5).map((n,i)=>[n,40-i*6+j+k])})));draw()}
 function sheet(r,name,loc,extra){
  return`<section style="break-after:page;font-size:13px"><img src="${document.querySelector('header img').src}" width="90" style="float:right"><div style="text-align:center;color:var(--b)"><h2>Muslim Hands Health Facilities (BHUs/RCPDs/MHUs) Beneficiary Data</h2><p><b>Monthly OPD Report for ${mon(r.m)}</b></p><p><b>Health Facility Name: ${esc(name)}</b></p></div><p style="clear:both;color:var(--b)"><b>Location: ${esc(loc)}</b></p>
  <table style="width:65%;margin:auto">${[...F.map((n,j)=>[n,r.c[j]]),["PWDs",r.p],["Total Beneficiaries",total(r)]].map(([n,v])=>`<tr><th style="padding:3px 6px">${n}</th><td style="padding:3px 6px">${v}</td></tr>`).join("")}</table>${extra||""}
- <h3>Disease/Ailment Trends (To Be Completed by Medical Professionals):</h3><p style="white-space:pre-wrap;min-height:60px">${esc([r.d.map(x=>x.join(": ")).join("; "),r.t].filter(Boolean).join("\n"))}</p>
+ <h3>Disease/Ailment Trends (To Be Completed by Medical Professionals):</h3><p style="white-space:pre-wrap;min-height:60px">${esc([r.d.map(x=>(x[1]?x.join(": "):x[0])).join("; "),r.t].filter(Boolean).join("\n"))}</p>
  <h3>Way Forward/Learnings</h3><p style="white-space:pre-wrap;min-height:50px">${esc(r.w)}</p>
  <p><b>Important:</b><br>➢ Ensure that each PWD (Person with Disability) is counted only once. PWD gender columns are added to the total.<br>➢ Please share a scanned, signed copy of this report with the MH CO (Health &amp; Nutrition Department) via email every month.</p><p style="text-align:right;margin-top:40px"><b>Sign &amp; Stamp:</b> ______________</p></section>`;
 }
