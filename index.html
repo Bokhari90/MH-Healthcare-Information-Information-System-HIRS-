@@ -51,7 +51,7 @@ function draw(){
 function form(){
  const r=edit||draft||{m:"",f:"",l:"",c:[],p:"",d:[],t:"",w:""};
  const num=(id,v)=>`<input id="${id}" type="number" min="0" step="1" value="${esc(v)}" oninput="live()">`;
- $("view").innerHTML=`<div class="box"><h2>Upload scanned report</h2><label>PDF, JPG or PNG. The form fills automatically.<input id="scan" type="file" accept=".pdf,image/jpeg,image/png" onchange="readScan()"></label><p><b id="msg" role="status">${esc(note)}</b></p></div>
+ $("view").innerHTML=`<div class="box"><h2>Upload scanned report</h2><label>Word (.docx), PDF, JPG or PNG. The form fills automatically.<input id="scan" type="file" accept=".docx,.pdf,image/jpeg,image/png" onchange="readScan()"></label><p><b id="msg" role="status">${esc(note)}</b></p></div>
  <form onsubmit="submitForm(event)">
  <div class="box g"><label>Month<select id="mm" required><option value="">Choose</option>${[..."123456789",10,11,12].map(n=>{const v=String(n).padStart(2,"0");return`<option value="${v}" ${r.m.slice(5)==v?'selected':''}>${new Date(2026,n-1).toLocaleString("en-GB",{month:"long"})}</option>`}).join("")}</select></label>
  <label>Year<select id="yy" required>${Array.from({length:10},(_,i)=>2026+i).map(y=>`<option ${y==(r.m.slice(0,4)||new Date().getFullYear())?'selected':''}>${y}</option>`).join("")}</select></label>
@@ -97,8 +97,30 @@ async function send(body){
  return j;
 }
 const js=u=>new Promise((ok,no)=>{const e=document.createElement("script");e.src=u;e.onload=ok;e.onerror=()=>no(new Error("no internet connection"));document.head.appendChild(e)});
+function docLines(html){return html.replace(/<tr[^>]*>([\s\S]*?)<\/tr>/g,(_,r)=>r.replace(/<\/p><p>|<br\s*\/?>/g,"\n").replace(/<[^>]+>/g," ")+"\n").replace(/<\/(p|h\d|li)>|<br\s*\/?>/g,"\n").replace(/<[^>]+>/g,"").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&")}
+function parseDoc(text){
+ const o=parseText(text),head=text.split(/under\s*18/i)[0];
+ const names=["january","february","march","april","may","june","july","august","september","october","november","december"];
+ const m=head.match(new RegExp("\\b("+names.map(n=>n.slice(0,3)+"(?:"+n.slice(3)+")?").join("|")+")\\b\\W*(20\\d\\d)","i"));
+ if(m)o.month=m[2]+"-"+String(names.findIndex(n=>n.startsWith(m[1].slice(0,3).toLowerCase()))+1).padStart(2,"0");
+ o.facility=FAC.find(x=>head.toLowerCase().includes(x.toLowerCase()))||null;
+ const part=(a,b)=>{const s=text.match(new RegExp(a+"[^\\n]*\\n([\\s\\S]*?)(?="+b+"|$)","i"));return s?s[1].trim():""};
+ o.comments=part("Disease\\s*\\/\\s*Ailment","Way\\s*Forward");
+ o.way_forward=part("Way\\s*Forward","Important\\s*:|Sign\\s*&");
+ return o;
+}
+async function readDocx(f){
+ say("Reading the Word file…");
+ try{
+  if(!window.mammoth)await js("https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js");
+  const r=await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()});
+  fill(parseDoc(docLines(r.value)));
+ }catch(e){say("Could not read the Word file: "+e.message)}
+}
 async function readScan(){
  const f=$("scan").files[0];if(!f)return;
+ if(/\.docx$/i.test(f.name))return readDocx(f);
+ if(/\.doc$/i.test(f.name))return say("Old .doc files cannot be read. In Word, use Save As and choose .docx.");
  if(f.type!="application/pdf")return readFree(f);
  say("Reading the PDF…");
  try{
