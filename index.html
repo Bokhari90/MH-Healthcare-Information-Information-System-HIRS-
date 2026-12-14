@@ -232,5 +232,72 @@ function printMonth(){
  show(out+all.map(r=>sheet(r,r.f,r.l)).join(""));
 }
 onafterprint=()=>document.body.className="";
-draw();
+/* ===== MHU CAMPS (add-on) ===== */
+let campNew=null;
+const isMHU=f=>f.startsWith("MHU");
+const campsOf=a=>a.filter(r=>isMHU(r.f)).flatMap(r=>(r.k||[]).map(k=>({f:r.f,d:k[0],p:k[1],n:k[2]}))).sort((a,b)=>a.d.localeCompare(b.d));
+const campTable=(c,withName)=>`<p><b>MHU camps held: ${c.length}</b></p>`+(c.length?`<table><tr><th>Date</th>${withName?"<th>MHU</th>":""}<th>Camp location</th><th>Beneficiaries</th></tr>${c.map(x=>`<tr><td>${x.d.split("-").reverse().join("-")}</td>${withName?`<td>${esc(x.f)}</td>`:""}<td>${esc(x.p)}</td><td>${x.n}</td></tr>`).join("")}</table>`:"");
+function campRow(k){
+ const d=document.createElement("div");d.className="g camp";d.style.marginBottom="8px";
+ d.innerHTML=`<label>Camp date<input type="date" class="cd" value="${esc(k[0])}"></label><label>Camp location<input class="cl" value="${esc(k[1])}"></label><label>Beneficiaries<input type="number" min="0" class="cn" value="${esc(k[2])}"></label><div><button type="button">Remove camp</button></div>`;
+ d.querySelector("button").onclick=()=>{d.remove();campCount()};
+ d.querySelector(".cd").onchange=campCount;
+ $("camps").appendChild(d);campCount();
+}
+function campCount(){$("campn").textContent=[...document.querySelectorAll(".cd")].filter(e=>e.value).length}
+const readCamps=()=>[...document.querySelectorAll(".camp")].map(d=>[d.querySelector(".cd").value,d.querySelector(".cl").value.trim(),+d.querySelector(".cn").value||0]).filter(k=>k[0]||k[1]||k[2]);
+
+const form0=form;
+form=function(){
+ form0();
+ const box=document.createElement("div");box.className="box";
+ box.innerHTML=`<h2>MHU camp details (one entry per camp date)</h2><div id="camps"></div><button type="button">+ Add camp</button><p><b>Camps held: <span id="campn">0</span></b></p>`;
+ box.querySelector("button").onclick=()=>campRow(["","",""]);
+ $("w").closest(".box").before(box);
+ ((edit||draft||{}).k||[]).forEach(campRow);
+ const show=()=>box.style.display=isMHU($("f").value)?"":"none";
+ $("f").addEventListener("change",show);show();
+};
+
+const submit0=submitForm;
+submitForm=function(e){
+ e.preventDefault();
+ const m=$("yy").value+"-"+$("mm").value,f=$("f").value,k=isMHU(f)?readCamps():[];
+ if(k.some(x=>!x[0]||!x[0].startsWith(m)))return alert("Every camp needs a date in the selected month.");
+ campNew={m,f,k};
+ submit0(e);
+ const r=tab==1&&DB.find(x=>x.m==m&&x.f==f);
+ if(r){r.k=k;save()}
+ campNew=null;
+};
+
+const send0=send;
+send=function(body){
+ if(body.action=="save")body.rows.forEach(row=>{
+  const k=campNew&&campNew.m==row[0]&&campNew.f==row[1]?campNew.k:(DB.find(x=>x.m==row[0]&&x.f==row[1])||{}).k;
+  if(k&&k.length)row[row.length-2]+=` | Camps (${k.length}): `+k.map(x=>x.join(" ")).join("; ");
+ });
+ return send0(body);
+};
+
+const sheet0=sheet;
+sheet=function(r,name,loc,extra){
+ let add="";
+ if(isMHU(name))add=campTable(campsOf([r]));
+ else if(name.startsWith("Consolidated"))add=campTable(campsOf(DB.filter(x=>x.m==r.m)),true);
+ return sheet0(r,name,loc,(extra||"")+add);
+};
+
+const board0=board;
+board=function(){
+ board0();
+ const rows=data().filter(r=>(!fm||r.m==fm)&&(!ff||r.f==ff));
+ const h=[...document.querySelectorAll("#view h2")].find(x=>x.textContent.startsWith("MHUs:"));
+ if(!h)return;
+ const box=document.createElement("div");box.className="box scroll";
+ box.innerHTML=campTable(campsOf(rows),true);
+ h.after(box);
+};
+/* ===== end MHU CAMPS ===== */
+ draw();
 </script></body></html>
