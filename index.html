@@ -232,72 +232,120 @@ function printMonth(){
  show(out+all.map(r=>sheet(r,r.f,r.l)).join(""));
 }
 onafterprint=()=>document.body.className="";
-/* ===== MHU CAMPS (add-on) ===== */
-let campNew=null;
+/* ===== Camp-wise entry and simple dashboard ===== */
 const isMHU=f=>f.startsWith("MHU");
-const campsOf=a=>a.filter(r=>isMHU(r.f)).flatMap(r=>(r.k||[]).map(k=>({f:r.f,d:k[0],p:k[1],n:k[2]}))).sort((a,b)=>a.d.localeCompare(b.d));
-const campTable=(c,withName)=>`<p><b>MHU camps held: ${c.length}</b></p>`+(c.length?`<table><tr><th>Date</th>${withName?"<th>MHU</th>":""}<th>Camp location</th><th>Beneficiaries</th></tr>${c.map(x=>`<tr><td>${x.d.split("-").reverse().join("-")}</td>${withName?`<td>${esc(x.f)}</td>`:""}<td>${esc(x.p)}</td><td>${x.n}</td></tr>`).join("")}</table>`:"");
-function campRow(k){
- const d=document.createElement("div");d.className="g camp";d.style.marginBottom="8px";
- d.innerHTML=`<label>Camp date<input type="date" class="cd" value="${esc(k[0])}"></label><label>Camp location<input class="cl" value="${esc(k[1])}"></label><label>Beneficiaries<input type="number" min="0" class="cn" value="${esc(k[2])}"></label><div><button type="button">Remove camp</button></div>`;
- d.querySelector("button").onclick=()=>{d.remove();campCount()};
- d.querySelector(".cd").onchange=campCount;
- $("camps").appendChild(d);campCount();
-}
-function campCount(){$("campn").textContent=[...document.querySelectorAll(".cd")].filter(e=>e.value).length}
-const readCamps=()=>[...document.querySelectorAll(".camp")].map(d=>[d.querySelector(".cd").value,d.querySelector(".cl").value.trim(),+d.querySelector(".cn").value||0]).filter(k=>k[0]||k[1]||k[2]);
+const dmy=d=>d.split("-").reverse().join("-");
+const sameEntry=(a,b)=>a.m==b.m&&a.f==b.f&&(a.dt||"")==(b.dt||"");
 
 const form0=form;
 form=function(){
  form0();
- const box=document.createElement("div");box.className="box";
- box.innerHTML=`<h2>MHU camp details (one entry per camp date)</h2><div id="camps"></div><button type="button">+ Add camp</button><p><b>Camps held: <span id="campn">0</span></b></p>`;
- box.querySelector("button").onclick=()=>campRow(["","",""]);
- $("w").closest(".box").before(box);
- ((edit||draft||{}).k||[]).forEach(campRow);
- const show=()=>box.style.display=isMHU($("f").value)?"":"none";
- $("f").addEventListener("change",show);show();
+ const lab=document.createElement("label");lab.innerHTML='<span></span><input type="date" id="dt" min="2026-01-01" max="2035-12-31">';
+ $("f").closest("label").after(lab);
+ $("dt").value=(edit&&edit.dt)||"";
+ const sync_=()=>{const v=$("dt").value;if(v){$("yy").value=v.slice(0,4);$("mm").value=v.slice(5,7)}};
+ const show=()=>{const mhu=isMHU($("f").value),sp=isSp($("f").value);
+  lab.style.display=mhu||sp?"":"none";lab.firstChild.textContent=mhu?"Camp date":"Activity date (optional)";
+  $("dt").required=mhu;if(!mhu&&!sp)$("dt").value="";
+  ["mm","yy"].forEach(i=>{$(i).closest("label").style.display=mhu?"none":"";$(i).required=!mhu})};
+ $("dt").addEventListener("change",sync_);$("f").addEventListener("change",show);show();
 };
 
-const submit0=submitForm;
 submitForm=function(e){
  e.preventDefault();
- const m=$("yy").value+"-"+$("mm").value,f=$("f").value,k=isMHU(f)?readCamps():[];
- if(k.some(x=>!x[0]||!x[0].startsWith(m)))return alert("Every camp needs a date in the selected month.");
- campNew={m,f,k};
- submit0(e);
- const r=tab==1&&DB.find(x=>x.m==m&&x.f==f);
- if(r){r.k=k;save()}
- campNew=null;
+ const f=$("f").value,dt=isMHU(f)||isSp(f)?$("dt").value:"";
+ if(isMHU(f)&&!dt)return alert("Enter the camp date.");
+ const r={m:dt?dt.slice(0,7):$("yy").value+"-"+$("mm").value,f,l:$("l").value.trim(),c:F.map((_,i)=>+$("c"+i).value||0),p:+$("p").value||0,d:picked(),t:$("t").value,w:$("w").value};
+ if(dt)r.dt=dt;
+ if(r.p>total(r))return alert("PWDs cannot be more than total beneficiaries.");
+ if(DB.some(x=>x!==edit&&sameEntry(x,r))&&!confirm("A report for this facility and date/month exists. Replace it?"))return;
+ const old=edit&&!sameEntry(edit,r)?edit:null;
+ DB=DB.filter(x=>x!==edit&&!sameEntry(x,r));DB.push(r);save();
+ (old?sync([old],true):Promise.resolve()).then(()=>sync([r]));
+ edit=draft=null;note="";demo=null;tab=1;draw();
 };
 
-const send0=send;
-send=function(body){
- if(body.action=="save")body.rows.forEach(row=>{
-  const k=campNew&&campNew.m==row[0]&&campNew.f==row[1]?campNew.k:(DB.find(x=>x.m==row[0]&&x.f==row[1])||{}).k;
-  if(k&&k.length)row[row.length-2]+=` | Camps (${k.length}): `+k.map(x=>x.join(" ")).join("; ");
- });
- return send0(body);
+sync=async function(list,deleted){
+ if(!SCRIPT_URL||!list.length)return false;
+ const rows=list.map(r=>{const a=row(r);if(r.dt)a[0]=r.dt;return a});
+ try{await send({action:"save",head:["Month / camp date","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],rows,deleted:!!deleted});return true}
+ catch(e){alert("Saved here, but the Google Sheet backup failed: "+e.message+". Use 'Back up all to Google Sheet' later.");return false}
 };
+
+const list0=list;
+list=function(){
+ DB.sort((a,b)=>(b.dt||"").localeCompare(a.dt||""));
+ list0();
+ const t=document.querySelector("#view table");if(!t)return;
+ t.rows[0].cells[0].textContent="Month / date";
+ DB.forEach((r,i)=>{if(r.dt)t.rows[i+1].cells[0].textContent=dmy(r.dt)});
+};
+
+imp=async function(el){try{
+ const a=JSON.parse(await el.files[0].text());
+ if(!Array.isArray(a)||!a.every(r=>/^\d{4}-\d\d$/.test(r.m)&&r.f&&Array.isArray(r.c)&&Array.isArray(r.d)&&(!r.dt||/^\d{4}-\d\d-\d\d$/.test(r.dt))))throw 0;
+ const n=a.filter(r=>DB.some(x=>sameEntry(x,fix(r)))).length;
+ if(n&&!confirm(n+" report(s) already exist and will be replaced. Continue?"))return;
+ a.forEach(r=>{fix(r);r.c=r.c.map(v=>+v||0);r.p=+r.p||0;DB=DB.filter(x=>!sameEntry(x,r));DB.push(r)});save();sync(a);draw();
+}catch(e){alert("This is not a valid backup file.")}};
+
+csv=function(){
+ const q=v=>{v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
+ down("mh-opd.csv","\ufeff"+[["Month","Camp / activity date","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],...DB.map(r=>{const a=row(r);a.splice(1,0,r.dt||"");return a})].map(x=>x.map(q).join(",")).join("\r\n"),"text/csv");
+};
+
+const campTable=a=>{const c=a.filter(r=>isMHU(r.f)&&r.dt).sort((x,y)=>x.dt.localeCompare(y.dt));
+ return`<p><b>MHU camps held: ${c.length}</b></p>`+(c.length?`<table><tr><th>Date</th><th>MHU</th><th>Camp location</th><th>Beneficiaries</th></tr>${c.map(r=>`<tr><td>${dmy(r.dt)}</td><td>${esc(r.f)}</td><td>${esc(r.l)}</td><td>${total(r)}</td></tr>`).join("")}</table>`:"")};
 
 const sheet0=sheet;
 sheet=function(r,name,loc,extra){
- let add="";
- if(isMHU(name))add=campTable(campsOf([r]));
- else if(name.startsWith("Consolidated"))add=campTable(campsOf(DB.filter(x=>x.m==r.m)),true);
- return sheet0(r,name,loc,(extra||"")+add);
+ const h=sheet0(r,name,loc,extra);
+ return r.dt?h.replace("Monthly OPD Report for "+mon(r.m),(isMHU(r.f)?"Camp":"Activity")+" Report: "+dmy(r.dt)):h;
 };
 
-const board0=board;
-board=function(){
- board0();
- const rows=data().filter(r=>(!fm||r.m==fm)&&(!ff||r.f==ff));
- const h=[...document.querySelectorAll("#view h2")].find(x=>x.textContent.startsWith("MHUs:"));
- if(!h)return;
- const box=document.createElement("div");box.className="box scroll";
- box.innerHTML=campTable(campsOf(rows),true);
- h.after(box);
+printMonth=function(){
+ const m=$("pm").value,all=DB.filter(r=>r.m==m).sort((a,b)=>a.f.localeCompare(b.f)||(a.dt||"").localeCompare(b.dt||""));
+ if(!all.length)return alert("No reports to print.");
+ const opd=all.filter(r=>!isSp(r.f));let out="";
+ if(opd.length){
+  const c={m,c:F.map((_,i)=>sum(opd.map(r=>r.c[i]))),p:sum(opd.map(r=>r.p)),d:group(opd,r=>r.d).sort((a,b)=>b[1]-a[1]),t:"",w:opd.filter(r=>r.w).map(r=>r.f+(r.dt?" "+dmy(r.dt):"")+": "+r.w).join("\n")};
+  const by=group(opd,r=>[[r.f,total(r)]]);
+  out=sheet(c,"Consolidated ("+by.length+" facilities reporting)","All reporting locations",`<h3>Facility-wise totals</h3><table>${by.map(x=>`<tr><td>${esc(x[0])}</td><td>${x[1]}</td></tr>`).join("")}</table>`+campTable(opd));
+ }
+ show(out+all.map(r=>sheet(r,r.f,r.l)).join(""));
 };
-/* ===== end MHU CAMPS ===== */
- draw();
+
+function line(points){
+ if(!points.length)return"No data";
+ const W=600,max=Math.max(1,...points.map(p=>p[1])),x=i=>points.length<2?W/2:40+i*(W-80)/(points.length-1),y=v=>170-v/max*130,step=Math.ceil(points.length/8);
+ return`<svg viewBox="0 0 ${W} 200" style="width:100%;height:auto"><polyline fill="none" stroke="#1f5c96" stroke-width="3" points="${points.map((p,i)=>x(i)+","+y(p[1])).join(" ")}"/>${points.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p[1])}" r="4" fill="#1f5c96"/>`+(i%step?"":`<text x="${x(i)}" y="${y(p[1])-9}" text-anchor="middle" font-size="12">${p[1].toLocaleString()}</text><text x="${x(i)}" y="192" text-anchor="middle" font-size="11">${p[0]}</text>`)).join("")}</svg>`;
+}
+
+board=function(){
+ const all=data(),months=[...new Set(all.map(r=>r.m))].sort();
+ const rows=all.filter(r=>(!fm||r.m==fm)&&(!ff||r.f==ff)),opd=rows.filter(r=>!isSp(r.f));
+ const tot=a=>sum(a.map(total)),of=k=>rows.filter(r=>kind(r.f)==k);
+ const box=(t,h)=>`<div class="box"><h2>${t}</h2>${h}</div>`;
+ const top=items=>{items.sort((a,b)=>b[1]-a[1]);if(items.length>8)items.splice(7,items.length,["All others",sum(items.slice(7).map(x=>x[1]))]);return pie(items)};
+ const disease=k=>{const a=of(k),d=a.flatMap(r=>r.d);if(!d.length)return"";
+  const counted=d.every(x=>x[1]>0);
+  return box(k+": "+(counted?"disease cases":"conditions (times reported)"),top(group(a,r=>counted?r.d:r.d.map(x=>[x[0],1]))))};
+ const male=sum(opd.map(r=>sum(r.c.filter((_,i)=>i%2==0))));
+ const trendRows=all.filter(r=>!isSp(r.f)&&(!ff||r.f==ff));
+ const trend=group(trendRows.sort((a,b)=>a.m.localeCompare(b.m)),r=>[[mon(r.m),total(r)]]);
+ const camps=all.filter(r=>isMHU(r.f)&&r.dt&&(!ff||r.f==ff)).sort((a,b)=>a.m.localeCompare(b.m));
+ const kinds=["BHUs","RCPDs","MHUs","Eye Care","Assistive Devices"];
+ $("view").innerHTML=`${demo?'<div class="box" style="border-color:var(--o);font-weight:700">Example figures only. These are not real facility data.</div>':''}
+ <div class="bar no"><select style="width:auto" onchange="fm=this.value;draw()"><option value="">All months</option>${months.map(m=>`<option value="${m}" ${m==fm?'selected':''}>${mon(m)}</option>`).join("")}</select>
+ <select style="width:auto" onchange="ff=this.value;draw()"><option value="">All facilities and projects</option>${FAC.map(x=>`<option ${x==ff?'selected':''}>${esc(x)}</option>`).join("")}</select>
+ <button class="go" onclick="document.body.className='';print()">Print or save as PDF</button><button onclick="toggleDemo()">${demo?'Hide example':'Show example'}</button></div>
+ <h1>MH Healthcare Information Dashboard</h1><p>${fm?mon(fm):'All months'}, ${esc(ff||'all facilities and projects')}</p>
+ <div class="card">Total OPD count<div class="n">${tot(opd).toLocaleString()}</div>BHUs, RCPDs and MHUs</div>
+ <div class="g">${kinds.map(k=>`<div class="box">${k}<div class="n">${tot(of(k)).toLocaleString()}</div>${k=="MHUs"?"Camps held: "+of(k).filter(r=>r.dt).length:""}</div>`).join("")}</div>
+ <div class="two">${box("OPD by facility type",pie(kinds.slice(0,3).map(k=>[k,tot(of(k))])))}${box("Gender",pie([["Male",male],["Female",tot(opd)-male]]))}${box("Age groups",pie(AGE.map((n,i)=>[n,sum(opd.map(r=>r.c[i*2]+r.c[i*2+1]))])))}</div>
+ <div class="two">${box("Monthly OPD trend",line(trend))}${camps.length?box("MHU camps per month",line(group(camps,r=>[[mon(r.m),1]]))):""}</div>
+ <div class="two">${kinds.map(disease).join("")}</div>
+ ${of("MHUs").some(r=>r.dt)?box("MHU camp details",campTable(of("MHUs"))):""}`;
+};
+draw();
 </script></body></html>
