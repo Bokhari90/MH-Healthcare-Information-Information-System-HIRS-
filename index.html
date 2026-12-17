@@ -41,7 +41,7 @@ try{DB=(JSON.parse(localStorage.getItem(KEY))||[]).map(fix)}catch(e){}
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
 const sum=a=>a.reduce((x,y)=>x+(+y||0),0);
-const total=r=>sum(r.c);
+const total=r=>sum(r.c)+(r.gm?sum(r.gm):0);
 const data=()=>demo||DB;
 function save(){try{localStorage.setItem(KEY,JSON.stringify(DB))}catch(e){alert("Could not save in this browser. Download a backup now.")}}
 function draw(){
@@ -84,9 +84,10 @@ const b64=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.re
 async function shrink(f){const img=await createImageBitmap(f),k=Math.min(1,2000/Math.max(img.width,img.height)),c=document.createElement("canvas");c.width=img.width*k;c.height=img.height*k;const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);return c.toDataURL("image/jpeg",.9).split(",")[1]}
 function fill(o){
  const n=v=>v===null||v===""||v===undefined||isNaN(v)?"":Math.max(0,Math.round(+v));
- draft={m:/^20\d\d-(0[1-9]|1[0-2])$/.test(o.month)?o.month:"",f:FAC.includes(o.facility)?o.facility:"",l:o.location||"",c:F.map((_,i)=>n(o.counts?.[i])),p:n(o.pwds),d:(o.diseases||[]).filter(x=>x&&x[0]).map(x=>[String(x[0]),n(x[1])||""]),t:o.comments||"",w:o.way_forward||""};
- const miss=draft.c.filter(v=>v==="").length,t=n(o.total_on_form);
- note="Form filled. Please check it."+(miss?` ${miss} age/gender figure(s) not read (orange boxes).`:"")+(t!==""&&t!=sum(draft.c)?` The paper total is ${t} but the figures add to ${sum(draft.c)}.`:"")+(!draft.f?" Choose the facility.":"");
+ draft={m:/^20\d\d-(0[1-9]|1[0-2])$/.test(o.month)?o.month:"",dt:/^20\d\d-\d\d-\d\d$/.test(o.date)?o.date:undefined,f:FAC.includes(o.facility)?o.facility:"",l:o.location||"",c:F.map((_,i)=>n(o.counts?.[i])),p:n(o.pwds),d:(o.diseases||[]).filter(x=>x&&x[0]).map(x=>[String(x[0]),n(x[1])||""]),t:o.comments||"",w:o.way_forward||""};
+ if(o.region)draft.rg=String(o.region).trim();if(o.camps)draft.nc=Math.round(+o.camps)||undefined;if(o.gender)draft.gm=[n(o.gender[0])||0,n(o.gender[1])||0];
+ const miss=draft.gm?0:draft.c.filter(v=>v==="").length,t=n(o.total_on_form);
+ note="Form filled. Please check it."+(miss?` ${miss} age/gender figure(s) not read (orange boxes).`:"")+(t!==""&&t!=sum(draft.c)+(draft.gm?sum(draft.gm):0)?` The paper total is ${t} but the figures add to ${sum(draft.c)+(draft.gm?sum(draft.gm):0)}.`:"")+(!draft.f?" Choose the facility.":"");
  edit=null;draw();
 }
 function code(){let c="";try{c=localStorage.getItem("mh_code")||""}catch(e){}if(!c){c=prompt("Enter the team code")||"";try{localStorage.setItem("mh_code",c)}catch(e){}}return c}
@@ -99,13 +100,24 @@ async function send(body){
 const js=u=>new Promise((ok,no)=>{const e=document.createElement("script");e.src=u;e.onload=ok;e.onerror=()=>no(new Error("no internet connection"));document.head.appendChild(e)});
 function docLines(html){return html.replace(/<tr[^>]*>([\s\S]*?)<\/tr>/g,(_,r)=>r.replace(/<\/p><p>|<br\s*\/?>/g,"\n").replace(/<[^>]+>/g," ")+"\n").replace(/<\/(p|h\d|li)>|<br\s*\/?>/g,"\n").replace(/<[^>]+>/g,"").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&")}
 function parseDoc(text){
- const o=parseText(text),head=text.split(/under\s*18/i)[0];
+ const o=parseText(text),head=text.split(/under\s*18|total\s*male/i)[0];
  const names=["january","february","march","april","may","june","july","august","september","october","november","december"];
  const m=head.match(new RegExp("\\b("+names.map(n=>n.slice(0,3)+"(?:"+n.slice(3)+")?").join("|")+")\\b\\W*(20\\d\\d)","i"));
  if(m)o.month=m[2]+"-"+String(names.findIndex(n=>n.startsWith(m[1].slice(0,3).toLowerCase()))+1).padStart(2,"0");
  o.facility=FAC.find(x=>head.toLowerCase().includes(x.toLowerCase()))||null;
  const part=(a,b)=>{const s=text.match(new RegExp(a+"[^\\n]*\\n([\\s\\S]*?)(?="+b+"|$)","i"));return s?s[1].trim():""};
- o.comments=part("Disease\\s*\\/\\s*Ailment","Way\\s*Forward");
+ const rm=text.match(/^\W*Region\b[:\s]*(.*)$/im);if(rm&&rm[1].trim())o.region=rm[1].trim();
+ const cm=text.match(/number of camps held\D*(\d+)/i);if(cm)o.camps=+cm[1];
+ const gM=text.match(/total\s*male\D*(\d+)/i),gF=text.match(/total\s*female\D*(\d+)/i);if(gM||gF)o.gender=[gM?+gM[1]:0,gF?+gF[1]:0];
+ const dm=head.match(/\b(\d{1,2})[-\/.](\d{1,2})[-\/.](20\d\d)\b/);
+ if(dm)o.date=dm[3]+"-"+dm[2].padStart(2,"0")+"-"+dm[1].padStart(2,"0");
+ const all=[...GEN,...REH,...EYE,...DEV].sort((a,b)=>b.length-a.length),seen={};
+ text.split("\n").forEach(l=>l.split(/(?=[\u2610\u2611\u2612])/).forEach(sg=>{
+  if(!/^[\u2610\u2611\u2612]/.test(sg))return;const n=all.find(x=>sg.includes(x));if(!n)return;
+  const v=sg.slice(sg.indexOf(n)+n.length).match(/\d+/);
+  if(sg[0]!="\u2610"||v)seen[n]=Math.max(seen[n]||0,v?+v[0]:0)}));
+ o.diseases=Object.entries(seen);
+ o.comments=part("Disease\\s*\\/\\s*Ailment","Way\\s*Forward").split("\n").filter(l=>!/[\u2610\u2611\u2612]/.test(l)).join("\n").trim();
  o.way_forward=part("Way\\s*Forward","Important\\s*:|Sign\\s*&");
  return o;
 }
@@ -214,7 +226,7 @@ function board(){
 function toggleDemo(){fm=ff="";demo=demo?null:["2026-09","2026-10","2026-11"].flatMap((m,k)=>FAC.map((f,j)=>({m,f,c:F.map((_,i)=>10+(i*13+j*17+k*9)%50),p:3+j,d:conds(f).slice(0,5).map((n,i)=>[n,40-i*6+j+k])})));draw()}
 function sheet(r,name,loc,extra){
  return`<section style="break-after:page;font-size:13px"><img src="${document.querySelector('header img').src}" width="90" style="float:right"><div style="text-align:center;color:var(--b)"><h2>Muslim Hands Health Facilities (BHUs/RCPDs/MHUs) Beneficiary Data</h2><p><b>Monthly OPD Report for ${mon(r.m)}</b></p><p><b>Health Facility Name: ${esc(name)}</b></p></div><p style="clear:both;color:var(--b)"><b>Location: ${esc(loc)}</b></p>
- <table style="width:65%;margin:auto">${[...F.map((n,j)=>[n,r.c[j]]),["PWDs",r.p],["Total Beneficiaries",total(r)]].map(([n,v])=>`<tr><th style="padding:3px 6px">${n}</th><td style="padding:3px 6px">${v}</td></tr>`).join("")}</table>${extra||""}
+ <table style="width:65%;margin:auto">${[...(r.gm&&!r.c.some(Boolean)?[]:F.map((n,j)=>[n,r.c[j]])),...(r.gm?[["Male (reported by gender only)",r.gm[0]],["Female (reported by gender only)",r.gm[1]]]:[]),["PWDs",r.p],["Total Beneficiaries",total(r)]].map(([n,v])=>`<tr><th style="padding:3px 6px">${n}</th><td style="padding:3px 6px">${v}</td></tr>`).join("")}</table>${extra||""}
  <h3>Disease/Ailment Trends (To Be Completed by Medical Professionals):</h3><p style="white-space:pre-wrap;min-height:60px">${esc([r.d.map(x=>(x[1]?x.join(": "):x[0])).join("; "),r.t].filter(Boolean).join("\n"))}</p>
  <h3>Way Forward/Learnings</h3><p style="white-space:pre-wrap;min-height:50px">${esc(r.w)}</p>
  <p><b>Important:</b><br>➢ Ensure that each PWD (Person with Disability) is counted only once. PWD gender columns are added to the total.<br>➢ Please share a scanned, signed copy of this report with the MH CO (Health &amp; Nutrition Department) via email every month.</p><p style="text-align:right;margin-top:40px"><b>Sign &amp; Stamp:</b> ______________</p></section>`;
@@ -232,32 +244,63 @@ function printMonth(){
  show(out+all.map(r=>sheet(r,r.f,r.l)).join(""));
 }
 onafterprint=()=>document.body.className="";
-/* ===== Camp-wise entry and simple dashboard ===== */
+/* ===== Camp-wise or summary entry, gender-only entry, region dashboard ===== */
 const isMHU=f=>f.startsWith("MHU");
 const dmy=d=>d.split("-").reverse().join("-");
-const sameEntry=(a,b)=>a.m==b.m&&a.f==b.f&&(a.dt||"")==(b.dt||"");
+const rgk=r=>(r.rg||"").trim().toLowerCase();
+const key=r=>[r.m,r.f,r.dt||"",r.dt?"":(r.nc?rgk(r):"")].join("|");
+const sameEntry=(a,b)=>key(a)==key(b);
+const campsN=r=>r.nc?+r.nc:(isMHU(r.f)&&r.dt?1:0);
+const maleOf=r=>sum(r.c.filter((_,i)=>i%2==0))+(r.gm?r.gm[0]:0);
+const regions=()=>[...new Set(DB.map(r=>(r.rg||"").trim()).filter(Boolean))];
+let mode={t:"camp",d:"age"};
 
 const form0=form;
 form=function(){
  form0();
+ const r0=edit||draft||{};
+ mode={t:r0.nc?"sum":"camp",d:r0.gm?"gen":"age"};
+ const R=(n,v,t)=>`<label style="font-weight:400"><input type="radio" name="${n}" value="${v}" style="width:auto"> ${t}</label>`;
+ const ex=document.createElement("div");ex.className="box";
+ ex.innerHTML=`<div id="mt"><h2>MHU report type</h2>${R("mt","camp","Camp-wise: one entry for each camp date")}${R("mt","sum","Period summary: total number of camps for a month, no camp dates")}</div>
+ <h2 style="margin-top:10px">Detail available</h2>${R("dd","age","Age and gender")}${R("dd","gen","Gender only: report total male and total female")}
+ <div class="g" style="margin-top:8px"><label id="rgl">Region (for example Gujar Khan)<input id="rg" list="rgs" value="${esc(r0.rg||"")}"><datalist id="rgs">${regions().map(x=>`<option value="${esc(x)}">`).join("")}</datalist></label><label id="ncl">Number of camps held<input id="nc" type="number" min="1" value="${esc(r0.nc||"")}"></label></div>`;
+ $("f").closest(".box").after(ex);
+ const gl=document.createElement("div");gl.className="g";gl.id="gml";
+ gl.innerHTML=`<label>Total male<input id="gm0" type="number" min="0" oninput="live()" value="${esc(r0.gm?r0.gm[0]:"")}"></label><label>Total female<input id="gm1" type="number" min="0" oninput="live()" value="${esc(r0.gm?r0.gm[1]:"")}"></label>`;
+ $("p").closest(".g").before(gl);
  const lab=document.createElement("label");lab.innerHTML='<span></span><input type="date" id="dt" min="2026-01-01" max="2035-12-31">';
- $("f").closest("label").after(lab);
- $("dt").value=(edit&&edit.dt)||"";
- const sync_=()=>{const v=$("dt").value;if(v){$("yy").value=v.slice(0,4);$("mm").value=v.slice(5,7)}};
- const show=()=>{const mhu=isMHU($("f").value),sp=isSp($("f").value);
-  lab.style.display=mhu||sp?"":"none";lab.firstChild.textContent=mhu?"Camp date":"Activity date (optional)";
-  $("dt").required=mhu;if(!mhu&&!sp)$("dt").value="";
-  ["mm","yy"].forEach(i=>{$(i).closest("label").style.display=mhu?"none":"";$(i).required=!mhu})};
- $("dt").addEventListener("change",sync_);$("f").addEventListener("change",show);show();
+ $("f").closest("label").after(lab);$("dt").value=r0.dt||"";
+ $("dt").addEventListener("change",()=>{const v=$("dt").value;if(v){$("yy").value=v.slice(0,4);$("mm").value=v.slice(5,7)}});
+ const show=()=>{
+  const f=$("f").value,mhu=isMHU(f),sp=isSp(f),sm=mhu&&mode.t=="sum",cw=mhu&&!sm,gen=mode.d=="gen";
+  ex.querySelector(`[name=mt][value=${mode.t}]`).checked=true;ex.querySelector(`[name=dd][value=${mode.d}]`).checked=true;
+  $("mt").style.display=mhu?"":"none";$("rgl").style.display=mhu?"":"none";$("rg").required=mhu;
+  $("ncl").style.display=sm?"":"none";$("nc").required=sm;
+  lab.style.display=cw||sp?"":"none";lab.firstChild.textContent=cw?"Camp date":"Activity date (optional)";
+  $("dt").required=cw;if(!cw&&!sp)$("dt").value="";
+  ["mm","yy"].forEach(i=>{$(i).closest("label").style.display=cw?"none":"";$(i).required=!cw});
+  const ll=$("l").closest("label");ll.style.display=sm?"none":"";$("l").required=!sm;ll.firstChild.textContent=cw?"Camp location (village or site)":"Location";
+  F.forEach((_,i)=>$("c"+i).closest("label").style.display=gen?"none":"");
+  $("gml").style.display=gen?"":"none";live();
+ };
+ ex.querySelectorAll("[name=mt]").forEach(e=>e.onchange=()=>{mode.t=e.value;show()});
+ ex.querySelectorAll("[name=dd]").forEach(e=>e.onchange=()=>{mode.d=e.value;show()});
+ $("f").addEventListener("change",show);show();
 };
+live=function(){$("tot").textContent=mode.d=="gen"?(+$("gm0").value||0)+(+$("gm1").value||0):sum(F.map((_,i)=>$("c"+i).value))};
 
 submitForm=function(e){
  e.preventDefault();
- const f=$("f").value,dt=isMHU(f)||isSp(f)?$("dt").value:"";
- if(isMHU(f)&&!dt)return alert("Enter the camp date.");
- const r={m:dt?dt.slice(0,7):$("yy").value+"-"+$("mm").value,f,l:$("l").value.trim(),c:F.map((_,i)=>+$("c"+i).value||0),p:+$("p").value||0,d:picked(),t:$("t").value,w:$("w").value};
- if(dt)r.dt=dt;
+ const f=$("f").value,mhu=isMHU(f),sp=isSp(f),sm=mhu&&mode.t=="sum",gen=mode.d=="gen",cw=mhu&&!sm;
+ const dt=cw||sp?$("dt").value:"";
+ if(cw&&!dt)return alert("Enter the camp date.");
+ const rg=mhu?$("rg").value.trim():"";
+ const r={m:dt?dt.slice(0,7):$("yy").value+"-"+$("mm").value,f,l:sm?rg:$("l").value.trim(),c:gen?F.map(()=>0):F.map((_,i)=>+$("c"+i).value||0),p:+$("p").value||0,d:picked(),t:$("t").value,w:$("w").value};
+ if(gen)r.gm=[+$("gm0").value||0,+$("gm1").value||0];
+ if(dt)r.dt=dt;if(rg)r.rg=rg;if(sm)r.nc=Math.max(1,Math.round(+$("nc").value)||1);
  if(r.p>total(r))return alert("PWDs cannot be more than total beneficiaries.");
+ if(mhu&&DB.some(x=>x!==edit&&x.f==f&&x.m==r.m&&rgk(x)==rgk(r)&&(sm?!!x.dt:!!x.nc))&&!confirm("This MHU already has "+(sm?"camp-wise entries":"a period summary")+" for this region and month. Saving both can count the same camps twice. Save anyway?"))return;
  if(DB.some(x=>x!==edit&&sameEntry(x,r))&&!confirm("A report for this facility and date/month exists. Replace it?"))return;
  const old=edit&&!sameEntry(edit,r)?edit:null;
  DB=DB.filter(x=>x!==edit&&!sameEntry(x,r));DB.push(r);save();
@@ -267,7 +310,10 @@ submitForm=function(e){
 
 sync=async function(list,deleted){
  if(!SCRIPT_URL||!list.length)return false;
- const rows=list.map(r=>{const a=row(r);if(r.dt)a[0]=r.dt;return a});
+ const rows=list.map(r=>{const a=row(r),n=a.length;
+  a[0]=r.dt||(r.nc?r.m+" ("+r.rg+" summary)":r.m);
+  const x=[r.rg&&"Region: "+r.rg,r.nc&&"Camps held: "+r.nc,r.gm&&"Gender only: male "+r.gm[0]+", female "+r.gm[1]].filter(Boolean).join("; ");
+  if(x)a[n-2]=(a[n-2]?a[n-2]+" | ":"")+x;return a});
  try{await send({action:"save",head:["Month / camp date","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],rows,deleted:!!deleted});return true}
  catch(e){alert("Saved here, but the Google Sheet backup failed: "+e.message+". Use 'Back up all to Google Sheet' later.");return false}
 };
@@ -278,7 +324,11 @@ list=function(){
  list0();
  const t=document.querySelector("#view table");if(!t)return;
  t.rows[0].cells[0].textContent="Month / date";
- DB.forEach((r,i)=>{if(r.dt)t.rows[i+1].cells[0].textContent=dmy(r.dt)});
+ DB.forEach((r,i)=>{const c=t.rows[i+1].cells;
+  c[0].textContent=r.dt?dmy(r.dt):r.nc?`${mon(r.m)} (${r.nc} camps)`:c[0].textContent;
+  if(r.rg)c[1].textContent=r.f+" – "+r.rg});
+ const bar=document.querySelector("#view .bar");
+ if(bar)bar.insertAdjacentHTML("beforeend",'<label style="font-weight:400"><input type="checkbox" id="pc" style="width:auto"> Include each MHU camp’s own page when printing</label>');
 };
 
 imp=async function(el){try{
@@ -291,28 +341,36 @@ imp=async function(el){try{
 
 csv=function(){
  const q=v=>{v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'};
- down("mh-opd.csv","\ufeff"+[["Month","Camp / activity date","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],...DB.map(r=>{const a=row(r);a.splice(1,0,r.dt||"");return a})].map(x=>x.map(q).join(",")).join("\r\n"),"text/csv");
+ down("mh-opd.csv","\ufeff"+[["Month","Camp / activity date","Region","Camps (summary entries)","Gender-only male","Gender-only female","Facility","Location",...F,"PWDs","Total","Diseases","Comments","Way forward"],...DB.map(r=>{const a=row(r);a.splice(1,0,r.dt||"",r.rg||"",r.nc||"",r.gm?r.gm[0]:"",r.gm?r.gm[1]:"");return a})].map(x=>x.map(q).join(",")).join("\r\n"),"text/csv");
 };
 
-const campTable=a=>{const c=a.filter(r=>isMHU(r.f)&&r.dt).sort((x,y)=>x.dt.localeCompare(y.dt));
- return`<p><b>MHU camps held: ${c.length}</b></p>`+(c.length?`<table><tr><th>Date</th><th>MHU</th><th>Camp location</th><th>Beneficiaries</th></tr>${c.map(r=>`<tr><td>${dmy(r.dt)}</td><td>${esc(r.f)}</td><td>${esc(r.l)}</td><td>${total(r)}</td></tr>`).join("")}</table>`:"")};
+const campRows=a=>{const g=new Map;
+ a.filter(r=>isMHU(r.f)).forEach(r=>{const k=r.m+"|"+rgk(r),o=g.get(k)||{m:r.m,rg:(r.rg||"").trim()||"Region not set",n:0,b:0,list:[]};o.n+=campsN(r);o.b+=total(r);o.list.push(r);g.set(k,o)});
+ return[...g.values()].sort((x,y)=>x.m.localeCompare(y.m)||x.rg.localeCompare(y.rg))};
+const campSummary=a=>{const g=campRows(a);if(!g.length)return"";
+ return`<p><b>MHU camps held: ${sum(g.map(x=>x.n))}</b></p><table><tr><th>Period</th><th>Region</th><th>Camps</th><th>Beneficiaries</th></tr>${g.map(x=>`<tr><td>${mon(x.m)}</td><td>${esc(x.rg)}</td><td>${x.n||"–"}</td><td>${x.b}</td></tr>`).join("")}</table>`};
 
 const sheet0=sheet;
 sheet=function(r,name,loc,extra){
- const h=sheet0(r,name,loc,extra);
- return r.dt?h.replace("Monthly OPD Report for "+mon(r.m),(isMHU(r.f)?"Camp":"Activity")+" Report: "+dmy(r.dt)):h;
+ let h=sheet0(r,name,loc,extra);
+ if(r.dt)return h.replace("Monthly OPD Report for "+mon(r.m),(isMHU(r.f)?"Camp":"Activity")+" Report: "+dmy(r.dt));
+ if(r.nc)return h.replace("Monthly OPD Report for "+mon(r.m),"MHU Camp Summary for "+mon(r.m)).replace("</table>",`</table><p><b>MHU camps held: ${r.nc}</b></p>`);
+ if(r.agg)return h.replace("Monthly OPD Report for "+mon(r.m),"Monthly MHU Camp Report for "+mon(r.m));
+ return h;
 };
 
 printMonth=function(){
- const m=$("pm").value,all=DB.filter(r=>r.m==m).sort((a,b)=>a.f.localeCompare(b.f)||(a.dt||"").localeCompare(b.dt||""));
+ const m=$("pm").value,pc=$("pc")&&$("pc").checked,all=DB.filter(r=>r.m==m).sort((a,b)=>a.f.localeCompare(b.f)||(a.dt||"").localeCompare(b.dt||""));
  if(!all.length)return alert("No reports to print.");
+ const agg=a=>({m,c:F.map((_,i)=>sum(a.map(r=>r.c[i]))),gm:a.some(r=>r.gm)?[sum(a.map(r=>r.gm?r.gm[0]:0)),sum(a.map(r=>r.gm?r.gm[1]:0))]:undefined,p:sum(a.map(r=>r.p)),d:group(a,r=>r.d).sort((x,y)=>y[1]-x[1]),t:"",w:a.filter(r=>r.w).map(r=>r.f+(r.dt?" "+dmy(r.dt):"")+": "+r.w).join("\n")});
  const opd=all.filter(r=>!isSp(r.f));let out="";
- if(opd.length){
-  const c={m,c:F.map((_,i)=>sum(opd.map(r=>r.c[i]))),p:sum(opd.map(r=>r.p)),d:group(opd,r=>r.d).sort((a,b)=>b[1]-a[1]),t:"",w:opd.filter(r=>r.w).map(r=>r.f+(r.dt?" "+dmy(r.dt):"")+": "+r.w).join("\n")};
-  const by=group(opd,r=>[[r.f,total(r)]]);
-  out=sheet(c,"Consolidated ("+by.length+" facilities reporting)","All reporting locations",`<h3>Facility-wise totals</h3><table>${by.map(x=>`<tr><td>${esc(x[0])}</td><td>${x[1]}</td></tr>`).join("")}</table>`+campTable(opd));
- }
- show(out+all.map(r=>sheet(r,r.f,r.l)).join(""));
+ if(opd.length){const by=group(opd,r=>[[r.f,total(r)]]);
+  out=sheet(agg(opd),"Consolidated ("+by.length+" facilities reporting)","All reporting locations",`<h3>Facility-wise totals</h3><table>${by.map(x=>`<tr><td>${esc(x[0])}</td><td>${x[1]}</td></tr>`).join("")}</table>`+campSummary(opd))}
+ out+=[...new Set(all.map(r=>r.f))].map(f=>{const a=all.filter(r=>r.f==f);
+  if(!isMHU(f))return a.map(r=>sheet(r,r.f,r.l)).join("");
+  const g=agg(a);g.f=f;g.agg=1;
+  return sheet(g,f,"All regions",campSummary(a))+(pc?a.map(r=>sheet(r,r.f,r.l)).join(""):"")}).join("");
+ show(out);
 };
 
 function line(points){
@@ -330,10 +388,13 @@ board=function(){
  const disease=k=>{const a=of(k),d=a.flatMap(r=>r.d);if(!d.length)return"";
   const counted=d.every(x=>x[1]>0);
   return box(k+": "+(counted?"disease cases":"conditions (times reported)"),top(group(a,r=>counted?r.d:r.d.map(x=>[x[0],1]))))};
- const male=sum(opd.map(r=>sum(r.c.filter((_,i)=>i%2==0))));
+ const male=sum(opd.map(maleOf)),noAge=sum(opd.map(r=>r.gm?sum(r.gm):0));
  const trendRows=all.filter(r=>!isSp(r.f)&&(!ff||r.f==ff));
  const trend=group(trendRows.sort((a,b)=>a.m.localeCompare(b.m)),r=>[[mon(r.m),total(r)]]);
- const camps=all.filter(r=>isMHU(r.f)&&r.dt&&(!ff||r.f==ff)).sort((a,b)=>a.m.localeCompare(b.m));
+ const camps=all.filter(r=>campsN(r)>0&&(!ff||r.f==ff)).sort((a,b)=>a.m.localeCompare(b.m));
+ const cr=campRows(of("MHUs")),det=x=>{const c=x.list.filter(r=>r.dt).sort((a,b)=>a.dt.localeCompare(b.dt)),s=x.list.filter(r=>r.nc),l=x.list.filter(r=>!r.dt&&!r.nc);
+  return(c.length?`<table><tr><th>Date</th><th>Camp location</th><th>Beneficiaries</th></tr>${c.map(r=>`<tr><td>${dmy(r.dt)}</td><td>${esc(r.l)}</td><td>${total(r)}</td></tr>`).join("")}</table>`:"")+s.map(r=>`<p class="mut">Period summary: ${r.nc} camps reported without camp-wise details.</p>`).join("")+l.map(()=>`<p class="mut">Monthly total entered without camp information.</p>`).join("")};
+ const campBox=cr.length?box("MHU camps by region and period",`<p class="no"><button onclick="allDet()">Show or hide all camp details</button></p><div class="scroll"><table><tr><th>Period</th><th>Region</th><th>Camps</th><th>Beneficiaries</th><th class="no"></th></tr>${cr.map((x,i)=>`<tr><td>${mon(x.m)}</td><td>${esc(x.rg)}</td><td><b>${x.n||"–"}</b></td><td>${x.b.toLocaleString()}</td><td class="no"><button onclick="exDet(${i})">Explore</button></td></tr><tr class="cdet" id="cd${i}" style="display:none"><td colspan="5">${det(x)}</td></tr>`).join("")}</table></div>`):"";
  const kinds=["BHUs","RCPDs","MHUs","Eye Care","Assistive Devices"];
  $("view").innerHTML=`${demo?'<div class="box" style="border-color:var(--o);font-weight:700">Example figures only. These are not real facility data.</div>':''}
  <div class="bar no"><select style="width:auto" onchange="fm=this.value;draw()"><option value="">All months</option>${months.map(m=>`<option value="${m}" ${m==fm?'selected':''}>${mon(m)}</option>`).join("")}</select>
@@ -341,11 +402,13 @@ board=function(){
  <button class="go" onclick="document.body.className='';print()">Print or save as PDF</button><button onclick="toggleDemo()">${demo?'Hide example':'Show example'}</button></div>
  <h1>MH Healthcare Information Dashboard</h1><p>${fm?mon(fm):'All months'}, ${esc(ff||'all facilities and projects')}</p>
  <div class="card">Total OPD count<div class="n">${tot(opd).toLocaleString()}</div>BHUs, RCPDs and MHUs</div>
- <div class="g">${kinds.map(k=>`<div class="box">${k}<div class="n">${tot(of(k)).toLocaleString()}</div>${k=="MHUs"?"Camps held: "+of(k).filter(r=>r.dt).length:""}</div>`).join("")}</div>
- <div class="two">${box("OPD by facility type",pie(kinds.slice(0,3).map(k=>[k,tot(of(k))])))}${box("Gender",pie([["Male",male],["Female",tot(opd)-male]]))}${box("Age groups",pie(AGE.map((n,i)=>[n,sum(opd.map(r=>r.c[i*2]+r.c[i*2+1]))])))}</div>
- <div class="two">${box("Monthly OPD trend",line(trend))}${camps.length?box("MHU camps per month",line(group(camps,r=>[[mon(r.m),1]]))):""}</div>
+ <div class="g">${kinds.map(k=>`<div class="box">${k}<div class="n">${tot(of(k)).toLocaleString()}</div>${k=="MHUs"?"Camps held: "+sum(of(k).map(campsN)):""}</div>`).join("")}</div>
+ <div class="two">${box("OPD by facility type",pie(kinds.slice(0,3).map(k=>[k,tot(of(k))])))}${box("Gender",pie([["Male",male],["Female",tot(opd)-male]]))}${box("Age groups",pie([...AGE.map((n,i)=>[n,sum(opd.map(r=>r.c[i*2]+r.c[i*2+1]))]),...(noAge?[["Gender-only reports (no age split)",noAge]]:[])]))+(noAge?'<p class="mut">Gender-only reports are figures received as male and female totals, so they are not split into age groups. This does not mean age was not recorded.</p>':"")}</div>
+ <div class="two">${box("Monthly OPD trend",line(trend))}${camps.length?box("MHU camps per month",line(group(camps,r=>[[mon(r.m),campsN(r)]]))):""}</div>
  <div class="two">${kinds.map(disease).join("")}</div>
- ${of("MHUs").some(r=>r.dt)?box("MHU camp details",campTable(of("MHUs"))):""}`;
+ ${campBox}`;
 };
+function exDet(i){const e=$("cd"+i);e.style.display=e.style.display=="none"?"":"none"}
+function allDet(){const a=[...document.querySelectorAll(".cdet")],open=a.some(e=>e.style.display=="none");a.forEach(e=>e.style.display=open?"":"none")}
 draw();
 </script></body></html>
