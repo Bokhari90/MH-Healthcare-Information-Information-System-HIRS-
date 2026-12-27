@@ -1,0 +1,36 @@
+# Place this file at  .github/workflows/backup.yml  in a PRIVATE repository.
+name: MH OPD nightly backup
+on:
+  schedule:
+    - cron: '30 21 * * *'      # 02:30 Pakistan time every night
+  workflow_dispatch:           # also lets you press "Run workflow" manually
+permissions:
+  contents: write
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography
+      - name: Create encrypted backup (also keeps the Supabase project awake)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: python backup.py out
+      - name: Keep the last 90 nightly copies
+        uses: actions/upload-artifact@v4
+        with:
+          name: mh-opd-backup-${{ github.run_number }}
+          path: out/*.bin
+          retention-days: 90
+      - name: Keep a permanent monthly copy in the repository (1st of each month)
+        run: |
+          if [ "$(date -u +%d)" = "01" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            mkdir -p monthly && cp out/*.bin monthly/
+            git config user.name "mh-opd-backup-bot" && git config user.email "bot@users.noreply.github.com"
+            git add monthly && (git commit -m "Monthly backup $(date -u +%Y-%m-%d)" && git push) || true
+          fi

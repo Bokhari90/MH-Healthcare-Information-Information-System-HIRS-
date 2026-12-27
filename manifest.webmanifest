@@ -1,0 +1,20 @@
+{
+ "name": "Muslim Hands OPD Registry",
+ "short_name": "MH OPD",
+ "start_url": "./index.html",
+ "display": "standalone",
+ "background_color": "#f3f7fa",
+ "theme_color": "#1f5c96",
+ "icons": [
+  {
+   "src": "icon-192.png",
+   "sizes": "192x192",
+   "type": "image/png"
+  },
+  {
+   "src": "icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png"
+  }
+ ]
+}
